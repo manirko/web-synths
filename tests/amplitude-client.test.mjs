@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createAmplitudeController, CONSENT_KEY} from '../composables/amplitude-client.mjs';
 import {sanitizeAnalyticsProperties, sanitizeAnalyticsUrl} from '../composables/analytics-normalize.mjs';
 
-const KEY = '66681a301ee9951093fc86f6532a2487';
+const KEY = '00000000000000000000000000000000';
 function fixture({host = 'synth.playtronica.com', saved, blocked = false, delayed, initDelayed} = {}) {
   const values = {[`AMP_${KEY.slice(0, 10)}`]: 'identity', 'AMP_other-project': 'keep'};
   if (saved) values[CONSENT_KEY] = saved;

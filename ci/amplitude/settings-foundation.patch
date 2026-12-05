@@ -1,3 +1,39 @@
+diff --git a/.env.example b/.env.example
+new file mode 100644
+index 0000000..ee27f3a
+--- /dev/null
++++ b/.env.example
+@@ -0,0 +1,4 @@
++# Public build-time values only. Reuse the existing Playtronica EU project browser key.
++# Empty means no new Amplitude SDK/control. Never put a server secret here.
++VUE_APP_AMPLITUDE_KEY=
++VUE_APP_ANALYTICS_BUILD=
+diff --git a/README.md b/README.md
+index d2c1f60..07a2fdd 100644
+--- a/README.md
++++ b/README.md
+@@ -23,3 +23,19 @@ npm run lint
+ ### Customize configuration
+ See [Configuration Reference](https://cli.vuejs.org/config/).
+  
++
++## Offline Amplitude foundation candidate — not released
++
++This patch is prepared against canonical `Playtronica/WebMidiVue` master `fd78c168d5f2ff5c121791cb24873f1199611688` (29.11.2026), not a local Biotron beta branch. The current master→build→deploy→GitHub Pages chain was read, never executed. Latest Pages build/artifact `f1d5a09adce3c9a8e85811758646417e763be1bc` references `(fd78c16)` in its commit message; the public `js/app.dcf491c7.js` bytes match its Git blob. Source/production operations remain frozen: do not merge, publish, run deploy.sh, alter master/deploy, settings or firmware without the separate owner's release decision.
++
++The candidate adds a footer setting for **Amplitude only**. Configure `VUE_APP_AMPLITUDE_KEY` with the existing Playtronica EU project's public browser key and `VUE_APP_ANALYTICS_BUILD` with the precise revision at build time. An empty/invalid key leaves the adapter/UI off. Never put a server secret here; no new Amplitude project is needed.
++
++SDK2.52.0 only loads after explicit Allow. The browser-local choice uses the apps' `playtronica:analytics-consent:v1` yes/no contract. Revocation opts out and resets the retired named instance and removes only this project's AMP local storage; later allow uses a fresh isolated instance. Blocked storage retains page-local choice only. No global default SDK takeover. EU, remote config/diagnostics/autocapture/replay disabled; SDK identity is local to this hostname.
++
++Metadata is `site=settings`, actual `host`, `environment=production|preview|local`, `build`, `schema_version=1`, `event_origin=browser_sdk`. Only `settings.playtronica.com` is production for this adapter. URLs/properties use the exact common app/Help/Synth normalizer. This is a hash-router app: only its documented route names become `route_path`; physical `page_path` and clean `page_url` remain separate. Raw hashes, arbitrary route IDs and route query values never become event properties.
++
++Settings navigation and device behavior must remain untouched. If an SDK identity override appears in the outer query **or hash query**, analytics fails closed without rewriting the URL or device parameters. No outgoing identity bridge is introduced. Existing `mounted()` MIDI permission logic, connection/update handlers, PLSDK, firmware files, router and deployment workflow are unchanged.
++
++The adapter records explicit Page Viewed and selected Shop/App/Contact Link Clicked events after consent/readiness, with best-effort outgoing CTA flush. It records no raw text, contact addresses, search/form/audio/MIDI data, device settings or firmware values. No connection/setting/update success events are invented. Entering `/biotron/update` is a page visit, not an update acknowledgement. Early interactions before SDK readiness are not queued and must not be presented as complete measurement.
++
++Run `node --test tests/amplitude-client.test.mjs`, then the project's configured build/lint and browser/real ingestion checks in an authorized isolated environment. The preparation used selected files only: no new checkout/install because available disk12GiB is below the15GiB guard. Passing adapter tests or standalone Vue compilation does not authorize a release or prove physical-device compatibility.
+diff --git a/src/App.vue b/src/App.vue
+index 9d1251e..6899355 100644
 --- a/src/App.vue
 +++ b/src/App.vue
 @@ -28,6 +28,7 @@
@@ -22,62 +58,9 @@
    data() {
      return {
        url: String,
---- /dev/null
-+++ b/src/components/AmplitudeConsent.vue
-@@ -0,0 +1,53 @@
-+<template>
-+  <div v-if="enabled" class="amplitude-choice-control">
-+    <button type="button" class="btn btn-link btn-sm" :aria-expanded="open" aria-controls="amplitude-choice" @click="open = !open">
-+      Amplitude analytics: {{ choice === 'yes' ? 'On' : 'Off' }}
-+    </button>
-+    <section v-if="open" id="amplitude-choice" class="amplitude-choice" aria-label="Optional Amplitude analytics">
-+      <p>Allow Amplitude to measure settings page visits and selected website links? This helps us improve these pages. Amplitude does not record your device settings, firmware or form entries. Your choice stays in this browser; you can turn it off here at any time.</p>
-+      <div class="d-flex flex-wrap gap-2">
-+        <button type="button" class="btn btn-outline-dark btn-sm" @click="answer('no')">No thanks</button>
-+        <button type="button" class="btn btn-outline-dark btn-sm" @click="answer('yes')">Allow</button>
-+      </div>
-+    </section>
-+  </div>
-+</template>
-+
-+<script>
-+import {createAmplitudeController} from '../analytics/amplitude-client.mjs';
-+const apiKey = process.env.VUE_APP_AMPLITUDE_KEY || '';
-+export default {
-+  name: 'AmplitudeConsent',
-+  data() {
-+    return {enabled: /^[0-9a-f]{32}$/.test(apiKey), choice: null, open: false, analytics: null};
-+  },
-+  mounted() {
-+    if (!this.enabled) return;
-+    this.analytics = createAmplitudeController({apiKey, build: process.env.VUE_APP_ANALYTICS_BUILD || 'unknown'});
-+    this.choice = this.analytics.getChoice();
-+    this.open = this.choice === null;
-+    void this.analytics.start();
-+    document.addEventListener('click', this.analytics.onClick, true);
-+  },
-+  beforeUnmount() {
-+    if (!this.analytics) return;
-+    document.removeEventListener('click', this.analytics.onClick, true);
-+    this.analytics.dispose();
-+  },
-+  watch: {
-+    '$route.fullPath'() {if (this.analytics) this.analytics.pageView();}
-+  },
-+  methods: {
-+    answer(value) {
-+      this.choice = value; this.open = false;
-+      if (this.analytics) void this.analytics.setChoice(value);
-+    }
-+  }
-+};
-+</script>
-+
-+<style scoped>
-+.amplitude-choice-control {margin-top: .25rem; font-size: .8rem;}
-+.amplitude-choice {position: fixed; z-index: 2000; bottom: 5rem; left: 1rem; right: 1rem; margin: auto; max-width: 36rem; max-height: 60vh; overflow: auto; padding: 1rem; text-align: left; color: #2c3e50; background: #fff; border: 1px solid #2c3e50; border-radius: .25rem; box-shadow: 0 2px 12px #0002;}
-+.amplitude-choice p {line-height: 1.5;}
-+</style>
+diff --git a/src/analytics/amplitude-client.mjs b/src/analytics/amplitude-client.mjs
+new file mode 100644
+index 0000000..20987cf
 --- /dev/null
 +++ b/src/analytics/amplitude-client.mjs
 @@ -0,0 +1,129 @@
@@ -210,6 +193,9 @@
 +  };
 +  return {configured, getChoice: () => choice, start, setChoice, pageView, onClick, dispose: () => stop(false)};
 +}
+diff --git a/src/analytics/analytics-normalize.mjs b/src/analytics/analytics-normalize.mjs
+new file mode 100644
+index 0000000..0000459
 --- /dev/null
 +++ b/src/analytics/analytics-normalize.mjs
 @@ -0,0 +1,86 @@
@@ -299,6 +285,68 @@
 +    return HANDOFF_PARAMS.some(key => actual.searchParams.has(key)) ? null : true;
 +  } catch {return false;}
 +}
+diff --git a/src/components/AmplitudeConsent.vue b/src/components/AmplitudeConsent.vue
+new file mode 100644
+index 0000000..d113502
+--- /dev/null
++++ b/src/components/AmplitudeConsent.vue
+@@ -0,0 +1,53 @@
++<template>
++  <div v-if="enabled" class="amplitude-choice-control">
++    <button type="button" class="btn btn-link btn-sm" :aria-expanded="open" aria-controls="amplitude-choice" @click="open = !open">
++      Amplitude analytics: {{ choice === 'yes' ? 'On' : 'Off' }}
++    </button>
++    <section v-if="open" id="amplitude-choice" class="amplitude-choice" aria-label="Optional Amplitude analytics">
++      <p>Allow Amplitude to measure settings page visits and selected website links? This helps us improve these pages. Amplitude does not record your device settings, firmware or form entries. Your choice stays in this browser; you can turn it off here at any time.</p>
++      <div class="d-flex flex-wrap gap-2">
++        <button type="button" class="btn btn-outline-dark btn-sm" @click="answer('no')">No thanks</button>
++        <button type="button" class="btn btn-outline-dark btn-sm" @click="answer('yes')">Allow</button>
++      </div>
++    </section>
++  </div>
++</template>
++
++<script>
++import {createAmplitudeController} from '../analytics/amplitude-client.mjs';
++const apiKey = process.env.VUE_APP_AMPLITUDE_KEY || '';
++export default {
++  name: 'AmplitudeConsent',
++  data() {
++    return {enabled: /^[0-9a-f]{32}$/.test(apiKey), choice: null, open: false, analytics: null};
++  },
++  mounted() {
++    if (!this.enabled) return;
++    this.analytics = createAmplitudeController({apiKey, build: process.env.VUE_APP_ANALYTICS_BUILD || 'unknown'});
++    this.choice = this.analytics.getChoice();
++    this.open = this.choice === null;
++    void this.analytics.start();
++    document.addEventListener('click', this.analytics.onClick, true);
++  },
++  beforeUnmount() {
++    if (!this.analytics) return;
++    document.removeEventListener('click', this.analytics.onClick, true);
++    this.analytics.dispose();
++  },
++  watch: {
++    '$route.fullPath'() {if (this.analytics) this.analytics.pageView();}
++  },
++  methods: {
++    answer(value) {
++      this.choice = value; this.open = false;
++      if (this.analytics) void this.analytics.setChoice(value);
++    }
++  }
++};
++</script>
++
++<style scoped>
++.amplitude-choice-control {margin-top: .25rem; font-size: .8rem;}
++.amplitude-choice {position: fixed; z-index: 2000; bottom: 5rem; left: 1rem; right: 1rem; margin: auto; max-width: 36rem; max-height: 60vh; overflow: auto; padding: 1rem; text-align: left; color: #2c3e50; background: #fff; border: 1px solid #2c3e50; border-radius: .25rem; box-shadow: 0 2px 12px #0002;}
++.amplitude-choice p {line-height: 1.5;}
++</style>
+diff --git a/tests/amplitude-client.test.mjs b/tests/amplitude-client.test.mjs
+new file mode 100644
+index 0000000..8d743d1
 --- /dev/null
 +++ b/tests/amplitude-client.test.mjs
 @@ -0,0 +1,146 @@
@@ -307,7 +355,7 @@
 +import {createAmplitudeController, CONSENT_KEY, settingsRoutePath} from '../src/analytics/amplitude-client.mjs';
 +import {sanitizeAnalyticsProperties, sanitizeAnalyticsUrl} from '../src/analytics/analytics-normalize.mjs';
 +
-+const KEY = '66681a301ee9951093fc86f6532a2487';
++const KEY = '00000000000000000000000000000000';
 +function fixture({host = 'settings.playtronica.com', saved, blocked = false, delayed, initDelayed} = {}) {
 +  const values = {[`AMP_${KEY.slice(0, 10)}`]: 'identity', 'AMP_other-project': 'keep'};
 +  if (saved) values[CONSENT_KEY] = saved;
@@ -448,32 +496,3 @@
 +  assert.equal(clean.nested.labels[0], ':redacted');
 +  assert.equal(clean.ordinary_label, 'summer%20sale');
 +});
---- /dev/null
-+++ b/.env.example
-@@ -0,0 +1,4 @@
-+# Public build-time values only. Reuse the existing Playtronica EU project browser key.
-+# Empty means no new Amplitude SDK/control. Never put a server secret here.
-+VUE_APP_AMPLITUDE_KEY=
-+VUE_APP_ANALYTICS_BUILD=
---- a/README.md
-+++ b/README.md
-@@ -23,3 +23,19 @@
- ### Customize configuration
- See [Configuration Reference](https://cli.vuejs.org/config/).
-  
-+
-+## Offline Amplitude foundation candidate — not released
-+
-+This patch is prepared against canonical `Playtronica/WebMidiVue` master `fd78c168d5f2ff5c121791cb24873f1199611688` (29.11.2026), not a local Biotron beta branch. The current master→build→deploy→GitHub Pages chain was read, never executed. Latest Pages build/artifact `f1d5a09adce3c9a8e85811758646417e763be1bc` references `(fd78c16)` in its commit message; the public `js/app.dcf491c7.js` bytes match its Git blob. Source/production operations remain frozen: do not merge, publish, run deploy.sh, alter master/deploy, settings or firmware without the separate owner's release decision.
-+
-+The candidate adds a footer setting for **Amplitude only**. Configure `VUE_APP_AMPLITUDE_KEY` with the existing Playtronica EU project's public browser key and `VUE_APP_ANALYTICS_BUILD` with the precise revision at build time. An empty/invalid key leaves the adapter/UI off. Never put a server secret here; no new Amplitude project is needed.
-+
-+SDK2.52.0 only loads after explicit Allow. The browser-local choice uses the apps' `playtronica:analytics-consent:v1` yes/no contract. Revocation opts out and resets the retired named instance and removes only this project's AMP local storage; later allow uses a fresh isolated instance. Blocked storage retains page-local choice only. No global default SDK takeover. EU, remote config/diagnostics/autocapture/replay disabled; SDK identity is local to this hostname.
-+
-+Metadata is `site=settings`, actual `host`, `environment=production|preview|local`, `build`, `schema_version=1`, `event_origin=browser_sdk`. Only `settings.playtronica.com` is production for this adapter. URLs/properties use the exact common app/Help/Synth normalizer. This is a hash-router app: only its documented route names become `route_path`; physical `page_path` and clean `page_url` remain separate. Raw hashes, arbitrary route IDs and route query values never become event properties.
-+
-+Settings navigation and device behavior must remain untouched. If an SDK identity override appears in the outer query **or hash query**, analytics fails closed without rewriting the URL or device parameters. No outgoing identity bridge is introduced. Existing `mounted()` MIDI permission logic, connection/update handlers, PLSDK, firmware files, router and deployment workflow are unchanged.
-+
-+The adapter records explicit Page Viewed and selected Shop/App/Contact Link Clicked events after consent/readiness, with best-effort outgoing CTA flush. It records no raw text, contact addresses, search/form/audio/MIDI data, device settings or firmware values. No connection/setting/update success events are invented. Entering `/biotron/update` is a page visit, not an update acknowledgement. Early interactions before SDK readiness are not queued and must not be presented as complete measurement.
-+
-+Run `node --test tests/amplitude-client.test.mjs`, then the project's configured build/lint and browser/real ingestion checks in an authorized isolated environment. The preparation used selected files only: no new checkout/install because available disk12GiB is below the15GiB guard. Passing adapter tests or standalone Vue compilation does not authorize a release or prove physical-device compatibility.
