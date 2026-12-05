@@ -116,3 +116,13 @@ test('revoke during SDK initialization keeps the retired instance opted out', as
   await f.controller.setChoice('no'); release(); await pending;
   assert.equal(f.instances[0].optedOut, true); assert.deepEqual(f.records, []);
 });
+
+test('double-encoded email is rejected from campaign URLs and redacted in nested text', () => {
+  const url = new URL(sanitizeAnalyticsUrl('https://example.test/?utm_source=person%2540example.test&utm_campaign=summer+sale'));
+  assert.equal(url.searchParams.has('utm_source'), false);
+  assert.equal(url.searchParams.get('utm_campaign'), 'summer sale');
+  const clean = sanitizeAnalyticsProperties({utm_source: 'person%2540example.test', nested: {labels: ['person%2540example.test']}, ordinary_label: 'summer%20sale'});
+  assert.equal(clean.utm_source, ':redacted');
+  assert.equal(clean.nested.labels[0], ':redacted');
+  assert.equal(clean.ordinary_label, 'summer%20sale');
+});

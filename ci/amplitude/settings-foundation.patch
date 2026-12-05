@@ -212,7 +212,7 @@
 +}
 --- /dev/null
 +++ b/src/analytics/analytics-normalize.mjs
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,86 @@
 +// Shared event context and URL hygiene; navigation URLs themselves keep their functional parameters.
 +export const ANALYTICS_SCHEMA_VERSION = 1;
 +export const HANDOFF_TTL_MS = 60_000;
@@ -221,6 +221,14 @@
 +const CAMPAIGN_PARAMS = /^(utm_(source|medium|campaign|content|term|id)|gclid|fbclid|ttclid|dclid|msclkid|wbraid|gbraid)$/;
 +const EMAIL = /[\w.%+-]+@[\w.-]+\.[a-z]{2,}/gi;
 +const PRIVATE_KEY = /^(email|password|authorization|token|secret|api_key|auth_token|access_token|refresh_token|checkout_token|session_token)$/i;
++
++// Decode only to detect email; ordinary encoded campaign labels keep their original bytes.
++function sanitizeText(value) {
++  let decoded = value;
++  for (let n = 0; n < 2; n++) {try {decoded = decodeURIComponent(decoded);} catch {break;}}
++  const redacted = decoded.replace(EMAIL, ':redacted');
++  return redacted !== decoded ? redacted : value.replace(EMAIL, ':redacted');
++}
 +
 +export function analyticsEnvironment(host) {
 +  if (/^(localhost|127(?:\.\d+){3}|\[?::1\]?)$/.test(host)) return 'local';
@@ -261,11 +269,11 @@
 +    if (typeof value === 'string') {
 +      const lower = key.toLowerCase();
 +      const next = /(?:url|href|referrer|location)$/.test(lower) ? sanitizeAnalyticsUrl(value)
-+        : /(?:^|[_ ])path$/.test(lower) ? sanitizeAnalyticsPath(value) : value.replace(EMAIL, ':redacted');
++        : /(?:^|[_ ])path$/.test(lower) ? sanitizeAnalyticsPath(value) : sanitizeText(value);
 +      if (next !== undefined) clean[key] = next;
 +    } else if (Array.isArray(value)) {
 +      clean[key] = value.map(item => typeof item === 'object' ? sanitizeAnalyticsProperties(item, depth + 1)
-+        : typeof item === 'string' ? item.replace(EMAIL, ':redacted') : item);
++        : typeof item === 'string' ? sanitizeText(item) : item);
 +    } else if (value && typeof value === 'object') clean[key] = sanitizeAnalyticsProperties(value, depth + 1);
 +    else clean[key] = value;
 +  }
@@ -293,7 +301,7 @@
 +}
 --- /dev/null
 +++ b/tests/amplitude-client.test.mjs
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,146 @@
 +import {test} from 'node:test';
 +import assert from 'node:assert/strict';
 +import {createAmplitudeController, CONSENT_KEY, settingsRoutePath} from '../src/analytics/amplitude-client.mjs';
@@ -429,6 +437,16 @@
 +  const f = fixture(); const original = 'https://settings.playtronica.com/#/biotron?ampDeviceId=poison';
 +  f.win.location = new URL(original); await f.controller.setChoice('yes');
 +  assert.equal(f.loads(), 0); assert.equal(f.win.location.href, original); assert.deepEqual(f.records, []);
++});
++
++test('double-encoded email is rejected from campaign URLs and redacted in nested text', () => {
++  const url = new URL(sanitizeAnalyticsUrl('https://example.test/?utm_source=person%2540example.test&utm_campaign=summer+sale'));
++  assert.equal(url.searchParams.has('utm_source'), false);
++  assert.equal(url.searchParams.get('utm_campaign'), 'summer sale');
++  const clean = sanitizeAnalyticsProperties({utm_source: 'person%2540example.test', nested: {labels: ['person%2540example.test']}, ordinary_label: 'summer%20sale'});
++  assert.equal(clean.utm_source, ':redacted');
++  assert.equal(clean.nested.labels[0], ':redacted');
++  assert.equal(clean.ordinary_label, 'summer%20sale');
 +});
 --- /dev/null
 +++ b/.env.example

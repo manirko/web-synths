@@ -7,6 +7,14 @@ const CAMPAIGN_PARAMS = /^(utm_(source|medium|campaign|content|term|id)|gclid|fb
 const EMAIL = /[\w.%+-]+@[\w.-]+\.[a-z]{2,}/gi;
 const PRIVATE_KEY = /^(email|password|authorization|token|secret|api_key|auth_token|access_token|refresh_token|checkout_token|session_token)$/i;
 
+// Decode only to detect email; ordinary encoded campaign labels keep their original bytes.
+function sanitizeText(value) {
+  let decoded = value;
+  for (let n = 0; n < 2; n++) {try {decoded = decodeURIComponent(decoded);} catch {break;}}
+  const redacted = decoded.replace(EMAIL, ':redacted');
+  return redacted !== decoded ? redacted : value.replace(EMAIL, ':redacted');
+}
+
 export function analyticsEnvironment(host) {
   if (/^(localhost|127(?:\.\d+){3}|\[?::1\]?)$/.test(host)) return 'local';
   return PRODUCTION_APP_HOSTS.includes(host) ? 'production' : 'preview';
@@ -46,11 +54,11 @@ export function sanitizeAnalyticsProperties(properties, depth = 0) {
     if (typeof value === 'string') {
       const lower = key.toLowerCase();
       const next = /(?:url|href|referrer|location)$/.test(lower) ? sanitizeAnalyticsUrl(value)
-        : /(?:^|[_ ])path$/.test(lower) ? sanitizeAnalyticsPath(value) : value.replace(EMAIL, ':redacted');
+        : /(?:^|[_ ])path$/.test(lower) ? sanitizeAnalyticsPath(value) : sanitizeText(value);
       if (next !== undefined) clean[key] = next;
     } else if (Array.isArray(value)) {
       clean[key] = value.map(item => typeof item === 'object' ? sanitizeAnalyticsProperties(item, depth + 1)
-        : typeof item === 'string' ? item.replace(EMAIL, ':redacted') : item);
+        : typeof item === 'string' ? sanitizeText(item) : item);
     } else if (value && typeof value === 'object') clean[key] = sanitizeAnalyticsProperties(value, depth + 1);
     else clean[key] = value;
   }

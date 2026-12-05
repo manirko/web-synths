@@ -74,7 +74,7 @@ jobs:
       - name: Prepare exact public source and patch
         run: |
           set -euo pipefail
-          echo '697a7a486c2bbbc5177a234179aa2001d999aff1f0b631efeee66b5d06b8feae  ci/amplitude/help-foundation.patch' | sha256sum --check
+          echo 'fb5dc2b4f4b4259d4e128abe37177c0ad5a2d479e0c2100c5d9d1ac03e4232ec  ci/amplitude/help-foundation.patch' | sha256sum --check
           git init --quiet "$RUNNER_TEMP/amplitude-help"
           git -C "$RUNNER_TEMP/amplitude-help" remote add origin https://github.com/Playtronica/help.git
           git -C "$RUNNER_TEMP/amplitude-help" fetch --depth=1 origin 685cfd21bff93aceeb8af1f4be94302eb472cb78
@@ -125,7 +125,7 @@ jobs:
       - name: Prepare exact public source and patch
         run: |
           set -euo pipefail
-          echo 'ba5b598036a4f2fb82d2035b71860ecd9eebcb461702c714719df252b2baeaa5  ci/amplitude/settings-foundation.patch' | sha256sum --check
+          echo '66a29db4c6022c7775e2931115f0e2d25466e6da130dd62941422f803da166f8  ci/amplitude/settings-foundation.patch' | sha256sum --check
           git init --quiet "$RUNNER_TEMP/amplitude-settings"
           git -C "$RUNNER_TEMP/amplitude-settings" remote add origin https://github.com/Playtronica/WebMidiVue.git
           git -C "$RUNNER_TEMP/amplitude-settings" fetch --depth=1 origin fd78c168d5f2ff5c121791cb24873f1199611688
