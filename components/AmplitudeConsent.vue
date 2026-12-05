@@ -51,4 +51,5 @@ function answer(value) {
 .amplitude-choice p {line-height: 1.5;}
 .amplitude-buttons {display: flex; flex-wrap: wrap; gap: .75rem; margin-top: .75rem;}
 .amplitude-buttons button {padding: .5rem 1rem; border: 1.5px solid #111; color: #111; background: #fff; cursor: pointer;}
+@media (max-width: 640px) {.amplitude-choice-control {margin-bottom: 8rem;}}
 </style>
