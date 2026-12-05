@@ -1,0 +1,430 @@
+--- a/components/Analytics.tsx
++++ b/components/Analytics.tsx
+@@ -13,14 +13,18 @@
+  */
+ 
+ import Script from "next/script";
++import {AmplitudeAnalytics} from "./AmplitudeAnalytics";
+ 
+ export function Analytics() {
+   const ga4 = process.env.NEXT_PUBLIC_GA4_ID;
+   const clarity = process.env.NEXT_PUBLIC_CLARITY_ID;
+   const cfToken = process.env.NEXT_PUBLIC_CF_WEB_ANALYTICS_TOKEN;
++  const amplitude = process.env.NEXT_PUBLIC_AMPLITUDE_KEY || "";
++  const build = process.env.CF_PAGES_COMMIT_SHA || process.env.NEXT_PUBLIC_ANALYTICS_BUILD || "unknown";
+ 
+   return (
+     <>
++      <AmplitudeAnalytics apiKey={amplitude} build={build} />
+       {/* Google Analytics 4 — funnel, source/medium, Shopify cross-domain */}
+       {ga4 && (
+         <>
+--- /dev/null
++++ b/components/AmplitudeAnalytics.tsx
+@@ -0,0 +1,45 @@
++"use client";
++
++import {useEffect, useRef, useState} from 'react';
++import {usePathname} from 'next/navigation';
++import {createAmplitudeController, type AmplitudeController} from '@/lib/amplitude-client.mjs';
++
++export function AmplitudeAnalytics({apiKey, build}: {apiKey: string; build: string}) {
++  const pathname = usePathname();
++  const controller = useRef<AmplitudeController | null>(null);
++  const [choice, setChoice] = useState<'yes' | 'no' | null>(null);
++  const [open, setOpen] = useState(false);
++  const enabled = /^[0-9a-f]{32}$/.test(apiKey || '');
++  useEffect(() => {
++    if (!enabled) return;
++    const analytics = createAmplitudeController({apiKey, build});
++    controller.current = analytics;
++    setChoice(analytics.getChoice());
++    setOpen(analytics.getChoice() === null);
++    void analytics.start();
++    document.addEventListener('click', analytics.onClick, true);
++    return () => {
++      document.removeEventListener('click', analytics.onClick, true);
++      analytics.dispose(); controller.current = null;
++    };
++  }, [apiKey, build, enabled]);
++  useEffect(() => {controller.current?.pageView();}, [pathname]);
++  if (!enabled) return null;
++  const answer = (value: 'yes' | 'no') => {
++    setChoice(value); setOpen(false); void controller.current?.setChoice(value);
++  };
++  return <>
++    <button type="button" className="mx-4 my-2 font-mono text-xs underline underline-offset-4"
++      aria-expanded={open} aria-controls="amplitude-choice" onClick={() => setOpen(!open)}>
++      Amplitude analytics: {choice === 'yes' ? 'On' : 'Off'}
++    </button>
++    {open && <section id="amplitude-choice" aria-label="Optional Amplitude analytics"
++      className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-xl border-[1.5px] border-ink bg-bg p-4 text-sm shadow-lg">
++      <p className="mb-3">Allow Amplitude to measure guide visits and selected website links? This helps us improve Help and Education. Your choice stays in this browser; you can turn it off here at any time.</p>
++      <div className="flex gap-3">
++        <button type="button" className="border-[1.5px] border-ink px-4 py-2 font-mono text-xs" onClick={() => answer('no')}>No thanks</button>
++        <button type="button" className="border-[1.5px] border-ink bg-ink px-4 py-2 font-mono text-xs text-bg" onClick={() => answer('yes')}>Allow</button>
++      </div>
++    </section>}
++  </>;
++}
+--- /dev/null
++++ b/lib/amplitude-client.mjs
+@@ -0,0 +1,109 @@
++import {sanitizeAnalyticsUrl, sanitizeAnalyticsPath, sanitizeAnalyticsProperties,
++  clearAnalyticsHandoff} from './analytics-normalize.mjs';
++
++export const CONSENT_KEY = 'playtronica:analytics-consent:v1';
++export const SDK_URL = 'https://cdn.amplitude.com/libs/analytics-browser-2.52.0-min.js.gz';
++const EVENTS = new Set(['Page Viewed', 'Shop Link Clicked', 'App Link Clicked', 'Contact Link Clicked']);
++const APPS = new Set(['play.playtronica.com', 'biotron.playtronica.com', 'touchme.playtronica.com']);
++let namespacePromise;
++
++export async function loadAmplitudeInstance(win, doc) {
++  if (!namespacePromise) {
++    namespacePromise = win.amplitude?.createInstance ? Promise.resolve(win.amplitude) : new Promise((resolve, reject) => {
++      const script = doc.createElement('script');
++      script.src = SDK_URL; script.async = true;
++      script.onload = () => win.amplitude?.createInstance ? resolve(win.amplitude) : reject(new Error('SDK unavailable'));
++      script.onerror = () => {script.remove(); reject(new Error('SDK unavailable'));};
++      doc.head.append(script);
++    });
++    namespacePromise.catch(() => {namespacePromise = undefined;});
++  }
++  // An isolated instance never re-enables an instance that the visitor revoked.
++  return (await namespacePromise).createInstance('playtronica-content');
++}
++
++export function createAmplitudeController({apiKey, build = 'unknown', win = globalThis, doc = win.document,
++  loadInstance = () => loadAmplitudeInstance(win, doc)} = {}) {
++  const configured = /^[0-9a-f]{32}$/.test(apiKey || '');
++  let choice = null, sdk = null, ready = false, generation = 0, pending = null, lastPage = '';
++  try {const saved = win.localStorage.getItem(CONSENT_KEY); if (['yes', 'no'].includes(saved)) choice = saved;} catch {}
++  const allowed = () => configured && choice === 'yes';
++  const context = () => {
++    const host = String(win.location.hostname).toLowerCase();
++    return {site: host === 'education.playtronica.com' ? 'education' : 'help', host,
++      environment: ['help.playtronica.com', 'education.playtronica.com'].includes(host) ? 'production'
++        : /^(localhost|127(?:\.\d+){3}|\[?::1\]?)$/.test(host) ? 'local' : 'preview',
++      build, schema_version: 1, event_origin: 'browser_sdk'};
++  };
++  const track = (name, properties) => {
++    if (!allowed() || !ready || !EVENTS.has(name)) return false;
++    try {
++      sdk.track(name, sanitizeAnalyticsProperties({...properties, ...context()}));
++      if (name !== 'Page Viewed') sdk.flush?.();
++      return true;
++    } catch {return false;}
++  };
++  const pageView = () => {
++    const url = sanitizeAnalyticsUrl(win.location.href);
++    if (!url || url === lastPage || !allowed() || !ready) return false;
++    if (track('Page Viewed', {page_url: url, page_path: sanitizeAnalyticsPath(win.location.pathname)})) {
++      lastPage = url; return true;
++    }
++    return false;
++  };
++  const start = () => {
++    if (!allowed()) return Promise.resolve(false);
++    if (ready) return Promise.resolve(pageView());
++    if (pending) return pending;
++    const current = ++generation;
++    if (clearAnalyticsHandoff(win, doc) === null) return Promise.resolve(false);
++    pending = (async () => {
++      try {
++        const instance = await loadInstance();
++        if (!allowed() || current !== generation) return false;
++        sdk = instance;
++        await instance.init(apiKey, {serverZone: 'EU', fetchRemoteConfig: false, enableDiagnostics: false,
++          autocapture: false, defaultTracking: false, identityStorage: 'localStorage', optOut: false,
++          trackingOptions: {ipAddress: false}, appVersion: String(build)}).promise;
++        if (!allowed() || current !== generation) {instance.setOptOut(true); return false;}
++        ready = true; return pageView();
++      } catch {return false;}
++      finally {if (current === generation) pending = null;}
++    })();
++    return pending;
++  };
++  const stop = (erase) => {
++    ++generation; ready = false; pending = null; lastPage = '';
++    try {sdk?.setOptOut(true); if (erase) sdk?.reset();} catch {}
++    sdk = null;
++    if (erase) {
++      // Only this EU project's local identity/event storage is removed, not other analytics.
++      try {
++        const names = Object.keys(win.localStorage);
++        for (const key of names) if (key.startsWith('AMP_') && key.toLowerCase().includes(apiKey.slice(0, 10).toLowerCase())) win.localStorage.removeItem(key);
++      } catch {}
++    }
++  };
++  const setChoice = (next) => {
++    if (!['yes', 'no'].includes(next)) return Promise.resolve(false);
++    choice = next;
++    try {win.localStorage.setItem(CONSENT_KEY, next);} catch {}
++    if (next === 'no') {stop(true); return Promise.resolve(false);}
++    return start();
++  };
++  const onClick = (event) => {
++    if (!allowed() || !ready) return;
++    const link = event.target?.closest?.('a[href]');
++    if (!link) return;
++    let target;
++    try {target = new URL(link.href, win.location.href);} catch {return;}
++    if (['mailto:', 'tel:'].includes(target.protocol)) {
++      track('Contact Link Clicked', {contact_channel: target.protocol === 'mailto:' ? 'email' : 'phone'}); return;
++    }
++    if (!['http:', 'https:'].includes(target.protocol)) return;
++    const isShop = ['shop.playtronica.com', 'playtronica.com', 'www.playtronica.com'].includes(target.hostname);
++    const eventName = isShop ? 'Shop Link Clicked' : APPS.has(target.hostname) ? 'App Link Clicked' : null;
++    if (eventName) track(eventName, {target_host: target.hostname, target_path: sanitizeAnalyticsPath(target.pathname)});
++  };
++  return {configured, getChoice: () => choice, start, setChoice, pageView, onClick, dispose: () => stop(false)};
++}
+--- /dev/null
++++ b/lib/amplitude-client.d.mts
+@@ -0,0 +1,12 @@
++export const CONSENT_KEY: string;
++export const SDK_URL: string;
++export interface AmplitudeController {
++  configured: boolean;
++  getChoice(): 'yes' | 'no' | null;
++  start(): Promise<boolean>;
++  setChoice(choice: 'yes' | 'no'): Promise<boolean>;
++  pageView(): boolean;
++  onClick(event: MouseEvent): void;
++  dispose(): void;
++}
++export function createAmplitudeController(options: {apiKey: string; build?: string}): AmplitudeController;
+--- /dev/null
++++ b/lib/analytics-normalize.mjs
+@@ -0,0 +1,78 @@
++// Shared event context and URL hygiene; navigation URLs themselves keep their functional parameters.
++export const ANALYTICS_SCHEMA_VERSION = 1;
++export const HANDOFF_TTL_MS = 60_000;
++export const HANDOFF_PARAMS = ['amp_did', 'amp_sid', 'amp_ts', 'ampDeviceId', 'ampSessionId', 'ampTimestamp', 'deviceId', 'amp_device_id'];
++export const PRODUCTION_APP_HOSTS = ['play.playtronica.com', 'touchme.playtronica.com', 'biotron.playtronica.com'];
++const CAMPAIGN_PARAMS = /^(utm_(source|medium|campaign|content|term|id)|gclid|fbclid|ttclid|dclid|msclkid|wbraid|gbraid)$/;
++const EMAIL = /[\w.%+-]+@[\w.-]+\.[a-z]{2,}/gi;
++const PRIVATE_KEY = /^(email|password|authorization|token|secret|api_key|auth_token|access_token|refresh_token|checkout_token|session_token)$/i;
++
++export function analyticsEnvironment(host) {
++  if (/^(localhost|127(?:\.\d+){3}|\[?::1\]?)$/.test(host)) return 'local';
++  return PRODUCTION_APP_HOSTS.includes(host) ? 'production' : 'preview';
++}
++
++export function sanitizeAnalyticsPath(value) {
++  if (typeof value !== 'string') return undefined;
++  let path = value.split(/[?#]/, 1)[0];
++  if (!path.startsWith('/')) return undefined;
++  try {for (let n = 0; n < 2 && /%[0-9a-f]{2}/i.test(path); n++) path = decodeURIComponent(path);} catch {return '/:redacted';}
++  path = path.replace(/\\/g, '/').replace(/\/{2,}/g, '/');
++  // Checkout/auth/account paths can contain private opaque IDs, including locale-prefixed checkouts.
++  path = path.replace(/\/(checkouts?|auth|authentication|customer_authentication|account|reset(?:[-_]password)?|password[-_]reset|invite|verify|verification|oauth|sso|magic-link)(?:\/.*)?$/i, '/$1/:redacted');
++  return path.split('/').map(segment => /[@%?&#=]/.test(segment) || /^(?=.*[a-z])(?=.*\d)[\da-z_]{24,}$/i.test(segment) ? ':redacted' : segment).join('/');
++}
++
++export function sanitizeAnalyticsUrl(value) {
++  if (typeof value !== 'string' || !value) return undefined;
++  if (value.startsWith('/') && !value.startsWith('//')) return sanitizeAnalyticsPath(value);
++  let url;
++  try {url = new URL(value);} catch {return undefined;}
++  if (!['https:', 'http:'].includes(url.protocol)) return undefined;
++  const path = sanitizeAnalyticsPath(url.pathname);
++  const query = new URLSearchParams();
++  for (const [key, val] of url.searchParams) {
++    if (CAMPAIGN_PARAMS.test(key) && val.length <= 256 && /^[\p{L}\p{N}_. :+~-]*$/u.test(val)) query.append(key, val);
++  }
++  return url.origin + path + (query.size ? '?' + query.toString() : '');
++}
++
++export function sanitizeAnalyticsProperties(properties, depth = 0) {
++  if (!properties || typeof properties !== 'object' || depth > 4) return {};
++  const clean = {};
++  for (const [key, value] of Object.entries(properties)) {
++    if (PRIVATE_KEY.test(key)) continue;
++    if (/(?:url|href|referrer|location|(?:^|[_ ])path)$/.test(key.toLowerCase()) && typeof value !== 'string') continue;
++    if (typeof value === 'string') {
++      const lower = key.toLowerCase();
++      const next = /(?:url|href|referrer|location)$/.test(lower) ? sanitizeAnalyticsUrl(value)
++        : /(?:^|[_ ])path$/.test(lower) ? sanitizeAnalyticsPath(value) : value.replace(EMAIL, ':redacted');
++      if (next !== undefined) clean[key] = next;
++    } else if (Array.isArray(value)) {
++      clean[key] = value.map(item => typeof item === 'object' ? sanitizeAnalyticsProperties(item, depth + 1)
++        : typeof item === 'string' ? item.replace(EMAIL, ':redacted') : item);
++    } else if (value && typeof value === 'object') clean[key] = sanitizeAnalyticsProperties(value, depth + 1);
++    else clean[key] = value;
++  }
++  return clean;
++}
++
++export function analyticsContext(site, build, host) {
++  host = String(host || '').toLowerCase();
++  return {site: String(site || 'unknown'), host, environment: analyticsEnvironment(host), build: String(build || 'unknown'),
++    schema_version: ANALYTICS_SCHEMA_VERSION, event_origin: 'browser_sdk'};
++}
++
++// Apps are not ID-handoff destinations. Remove custom and SDK-native overrides before analytics starts.
++export function clearAnalyticsHandoff(win, doc = win.document) {
++  try {
++    const url = new URL(doc.location?.href || win.location?.href);
++    let changed = false;
++    for (const key of HANDOFF_PARAMS) if (url.searchParams.has(key)) {url.searchParams.delete(key); changed = true;}
++    if (!changed) return false;
++    if (!win.history?.replaceState) return null;
++    try {win.history.replaceState(win.history.state, '', url.href);} catch {return null;}
++    const actual = new URL(doc.location?.href || win.location?.href);
++    return HANDOFF_PARAMS.some(key => actual.searchParams.has(key)) ? null : true;
++  } catch {return false;}
++}
+--- /dev/null
++++ b/tests/amplitude-client.test.mjs
+@@ -0,0 +1,118 @@
++import {test} from 'node:test';
++import assert from 'node:assert/strict';
++import {createAmplitudeController, CONSENT_KEY} from '../lib/amplitude-client.mjs';
++import {sanitizeAnalyticsProperties, sanitizeAnalyticsUrl} from '../lib/analytics-normalize.mjs';
++
++const KEY = '66681a301ee9951093fc86f6532a2487';
++function fixture({host = 'help.playtronica.com', saved, blocked = false, delayed, initDelayed} = {}) {
++  const values = {[`AMP_${KEY.slice(0, 10)}`]: 'identity', 'AMP_other-project': 'keep'};
++  if (saved) values[CONSENT_KEY] = saved;
++  const storage = new Proxy(values, {get(target, prop) {
++    if (prop === 'getItem') return key => {if (blocked) throw Error(); return target[key] ?? null;};
++    if (prop === 'setItem') return (key, value) => {if (blocked) throw Error(); target[key] = value;};
++    if (prop === 'removeItem') return key => {if (blocked) throw Error(); delete target[key];};
++    return target[prop];
++  }});
++  const location = new URL(`https://${host}/devices/biotron/?email=person%40example.com&utm_source=test#private`);
++  const win = {location, localStorage: storage, history: {state: null, replaceState(_state, _title, url) {win.location = new URL(url);}}};
++  const doc = {get location() {return win.location;}};
++  const instances = [], records = [];
++  let loads = 0;
++  const loadInstance = async () => {
++    ++loads;
++    if (delayed) await delayed;
++    const instance = {options: null, optedOut: null, resetCount: 0,
++      init(key, options) {this.key = key; this.options = options; return {promise: initDelayed || Promise.resolve()};},
++      track(name, props) {records.push({name, props});},
++      setOptOut(value) {this.optedOut = value;}, reset() {++this.resetCount;}};
++    instances.push(instance); return instance;
++  };
++  const controller = createAmplitudeController({apiKey: KEY, build: 'candidate123', win, doc, loadInstance});
++  return {controller, win, values, instances, records, loads: () => loads};
++}
++const click = href => ({target: {closest: () => ({href})}});
++
++test('no initialization or data before explicit choice, including No thanks', async () => {
++  const f = fixture();
++  await f.controller.start();
++  f.controller.pageView(); f.controller.onClick(click('https://shop.playtronica.com'));
++  await f.controller.setChoice('no'); await f.controller.start();
++  assert.equal(f.loads(), 0); assert.deepEqual(f.records, []);
++});
++test('allow initializes existing EU key, no autocapture/replay and normalized metadata', async () => {
++  const f = fixture({host: 'education.playtronica.com'});
++  await f.controller.setChoice('yes'); await f.controller.start(); f.controller.pageView();
++  assert.equal(f.loads(), 1); assert.equal(f.records.length, 1);
++  const o = f.instances[0].options;
++  assert.equal(o.serverZone, 'EU'); assert.equal(o.autocapture, false); assert.equal(o.fetchRemoteConfig, false);
++  assert.equal(o.identityStorage, 'localStorage'); assert.equal(o.defaultTracking, false);
++  const r = f.records[0]; assert.equal(r.name, 'Page Viewed');
++  assert.deepEqual(Object.fromEntries(['site', 'host', 'environment', 'build', 'schema_version', 'event_origin'].map(k => [k, r.props[k]])), {
++    site: 'education', host: 'education.playtronica.com', environment: 'production', build: 'candidate123', schema_version: 1, event_origin: 'browser_sdk'});
++  assert.equal(r.props.page_url, 'https://education.playtronica.com/devices/biotron/?utm_source=test');
++  assert.equal(f.values[CONSENT_KEY], 'yes');
++});
++test('revoke stops old instance, clears this project storage and later allows a fresh one', async () => {
++  const f = fixture({saved: 'yes'}); await f.controller.start(); const old = f.instances[0];
++  await f.controller.setChoice('no'); f.controller.pageView(); f.controller.onClick(click('https://shop.playtronica.com/products/a'));
++  assert.equal(f.records.length, 1); assert.equal(old.optedOut, true); assert.equal(old.resetCount, 1);
++  assert.equal(f.values[`AMP_${KEY.slice(0, 10)}`], undefined); assert.equal(f.values['AMP_other-project'], 'keep');
++  await f.controller.setChoice('yes'); assert.equal(f.instances.length, 2);
++  assert.equal(old.optedOut, true); assert.equal(f.records.length, 2);
++});
++test('revoke while SDK script is loading never initializes or records', async () => {
++  let release; const gate = new Promise(resolve => {release = resolve;});
++  const f = fixture({delayed: gate}); const pending = f.controller.setChoice('yes');
++  await f.controller.setChoice('no'); release(); await pending;
++  assert.equal(f.instances[0].options, null); assert.deepEqual(f.records, []);
++});
++test('blocked storage keeps consent only in memory and default off remains safe', async () => {
++  const f = fixture({blocked: true}); await f.controller.start(); assert.equal(f.loads(), 0);
++  await f.controller.setChoice('yes'); assert.equal(f.records.length, 1);
++  await f.controller.setChoice('no'); f.controller.pageView(); assert.equal(f.records.length, 1);
++  assert.equal(f.values[CONSENT_KEY], undefined);
++});
++test('CTA events never claim success and contain no mail address or raw checkout token', async () => {
++  const f = fixture(); await f.controller.setChoice('yes');
++  f.controller.onClick(click('mailto:private@example.com?subject=private'));
++  f.controller.onClick(click('https://shop.playtronica.com/checkouts/cn/secret?token=secret#personal'));
++  f.controller.onClick(click('https://play.playtronica.com/?amp_did=secret'));
++  f.controller.onClick(click('javascript:alert(1)'));
++  f.controller.onClick(click('https://unrelated.example/path'));
++  assert.deepEqual(f.records.map(r => r.name), ['Page Viewed', 'Contact Link Clicked', 'Shop Link Clicked', 'App Link Clicked']);
++  const json = JSON.stringify(f.records); assert.ok(!json.includes('private@example.com')); assert.ok(!json.includes('secret'));
++  assert.equal(f.records[1].props.contact_channel, 'email'); assert.equal(f.records[2].props.target_path, '/checkouts/:redacted');
++});
++test('untrusted incoming handoff is removed before initialization without a Help handoff', async () => {
++  const f = fixture(); f.win.location = new URL('https://help.playtronica.com/?ampDeviceId=poison&deviceId=poison&amp_did=poison&amp_ts=9999999999999&utm_source=ok');
++  await f.controller.setChoice('yes');
++  assert.equal(f.win.location.search, '?utm_source=ok'); assert.ok(!JSON.stringify(f.records).includes('poison'));
++});
++test('bad key is fail-closed and preview/local environments are not production', async () => {
++  const f = fixture(); const invalid = createAmplitudeController({apiKey: 'bad', win: f.win, doc: {location: f.win.location}, loadInstance: () => {throw Error('must not load');}});
++  await invalid.setChoice('yes'); assert.equal(invalid.configured, false);
++  for (const [host, env] of [['preview.pages.dev', 'preview'], ['localhost', 'local']]) {
++    const x = fixture({host}); await x.controller.setChoice('yes'); assert.equal(x.records[0].props.environment, env);
++  }
++});
++test('shared normalizer strips direct identifiers and unsafe URLs', () => {
++  assert.equal(sanitizeAnalyticsUrl('javascript:alert(1)'), undefined);
++  const clean = sanitizeAnalyticsProperties({email: 'private@example.com', page_url: 'https://help.playtronica.com/auth/token?email=a@b.com', note: 'private@example.com'});
++  assert.equal(clean.email, undefined); assert.equal(clean.page_url, 'https://help.playtronica.com/auth/:redacted'); assert.equal(clean.note, ':redacted');
++});
++
++test('incoming ID overrides that cannot be removed fail closed before SDK load', async () => {
++  const f = fixture(); f.win.location = new URL('https://help.playtronica.com/?ampDeviceId=poison');
++  f.win.history.replaceState = () => {throw Error('blocked');};
++  await f.controller.setChoice('yes');
++  assert.equal(f.loads(), 0); assert.deepEqual(f.records, []);
++});
++
++test('revoke during SDK initialization keeps the retired instance opted out', async () => {
++  let release; const gate = new Promise(resolve => {release = resolve;});
++  const f = fixture({initDelayed: gate}); const pending = f.controller.setChoice('yes');
++  await Promise.resolve(); await Promise.resolve();
++  assert.equal(f.instances.length, 1);
++  await f.controller.setChoice('no'); release(); await pending;
++  assert.equal(f.instances[0].optedOut, true); assert.deepEqual(f.records, []);
++});
+--- a/.env.example
++++ b/.env.example
+@@ -27,3 +27,9 @@
+ # In CI this is the ANTHROPIC_API_KEY repository secret, not this file.
+ # This is a SECRET — never commit a real value.
+ ANTHROPIC_API_KEY=
++
++# Existing Playtronica EU project browser key (same project as apps/shop).
++# Leave empty to keep the new Amplitude adapter/UI disabled; never create a new project for this.
++NEXT_PUBLIC_AMPLITUDE_KEY=
++# Optional source revision outside Cloudflare Pages (otherwise CF_PAGES_COMMIT_SHA is used).
++NEXT_PUBLIC_ANALYTICS_BUILD=
+--- a/README.md
++++ b/README.md
+@@ -178,3 +178,17 @@
+ ---
+ 
+ *Last meaningful update: 2026-05-20. See [CHANGELOG.md](CHANGELOG.md) for the version history.*
++
++## Amplitude candidate (not deployed)
++
++`NEXT_PUBLIC_AMPLITUDE_KEY` enables the optional consent control for the existing Playtronica EU project. Reuse its public browser key, not a server credential. Missing/invalid key leaves the adapter and its UI off. `CF_PAGES_COMMIT_SHA` (or `NEXT_PUBLIC_ANALYTICS_BUILD`) supplies the revision; unknown stays explicit.
++
++No SDK loads and no Amplitude event is recorded until the visitor chooses Allow. The browser-local `playtronica:analytics-consent:v1` choice uses the apps' `yes`/`no` contract. Revocation opts the isolated instance out, resets its identity, and clears only this project's `AMP_` local storage; a later opt-in creates a fresh isolated instance. Blocked storage keeps the current page choice in memory only. Existing GA4/Clarity configuration is unchanged; this control is explicitly Amplitude-only.
++
++Help and Education use the same code. `functions/_middleware.ts` internally rewrites the Education hostname to `/education/*`; analytics records the actual browser hostname/path and `site=education` for that hostname. Metadata: `site`, `host`, `environment`, `build`, `schema_version=1`, `event_origin=browser_sdk`.
++
++The adapter records explicit Page Viewed and selected Shop/App/Contact Link Clicked events. No raw text, search terms, form inputs, mailto address, or click autocapture. URLs use the shared app sanitizer and omit hashes, identity handoff, auth/checkout identifiers and unapproved query fields. Incoming identity overrides are removed before SDK initialization; this adapter does not create Help→shop ID handoffs. Clicks/thanks-page visits are not successful forms, downloads, resolved support cases, or paid B2B orders. Integrate such outcomes only at a verified successful API response.
++
++Browser SDK2.52.0 is pinned, EU only, remote config/diagnostics/autocapture/replay disabled, identity local to the hostname. The SDK is a named instance, independent from any pre-existing global default instance. The normalizer is copied from the apps' `core/analytics.mjs` as one contract, not independently redesigned.
++
++Run `node --test tests/amplitude-client.test.mjs`, then the normal build/Help checks in an isolated checkout with dependencies. Local adapter tests are not a production ingestion or full browser verification. Deploy/main/master and existing form handlers are untouched.

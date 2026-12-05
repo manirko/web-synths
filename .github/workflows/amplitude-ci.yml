@@ -1,0 +1,116 @@
+name: Amplitude isolated frontend compilation
+
+on:
+  push:
+    branches: [codex/amplitude-ci-20261205]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: amplitude-ci-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CI: 'true'
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  synth:
+    name: Synth adapter tests and full VitePress build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          run_install: false
+      - name: Verify canonical pnpm version
+        run: test "$(pnpm --version)" = '11.14.0'
+      - name: Unit tests (fake SDK only)
+        run: node --test tests/amplitude-client.test.mjs
+      - name: Install exact lock
+        run: pnpm install --frozen-lockfile
+      - name: Build (inert browser key; no publication)
+        env:
+          VITE_AMPLITUDE_KEY: '00000000000000000000000000000000'
+          VITE_ANALYTICS_BUILD: ${{ github.sha }}
+        run: pnpm run build
+
+  help:
+    name: Help and Education adapter tests and full Next export
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 20
+          package-manager-cache: false
+      - name: Prepare exact public source and patch
+        run: |
+          set -euo pipefail
+          echo '697a7a486c2bbbc5177a234179aa2001d999aff1f0b631efeee66b5d06b8feae  ci/amplitude/help-foundation.patch' | sha256sum --check
+          git init --quiet "$RUNNER_TEMP/amplitude-help"
+          git -C "$RUNNER_TEMP/amplitude-help" remote add origin https://github.com/Playtronica/help.git
+          git -C "$RUNNER_TEMP/amplitude-help" fetch --depth=1 origin 685cfd21bff93aceeb8af1f4be94302eb472cb78
+          git -C "$RUNNER_TEMP/amplitude-help" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/amplitude-help" rev-parse HEAD)" = '685cfd21bff93aceeb8af1f4be94302eb472cb78'
+          cd "$RUNNER_TEMP/amplitude-help"
+          git apply --check "$GITHUB_WORKSPACE/ci/amplitude/help-foundation.patch"
+          git apply "$GITHUB_WORKSPACE/ci/amplitude/help-foundation.patch"
+          node --test tests/amplitude-client.test.mjs
+      - name: Install exact lock and full static build
+        env:
+          NEXT_PUBLIC_AMPLITUDE_KEY: '00000000000000000000000000000000'
+          NEXT_PUBLIC_ANALYTICS_BUILD: ${{ github.sha }}
+          NEXT_OUTPUT_MODE: export
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/amplitude-help"
+          npm ci --no-audit --no-fund
+          npm run test:unit
+          npm run build
+
+  settings:
+    name: Settings adapter tests and full Vue build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 20
+          package-manager-cache: false
+      - name: Prepare exact public source and patch
+        run: |
+          set -euo pipefail
+          echo 'ba5b598036a4f2fb82d2035b71860ecd9eebcb461702c714719df252b2baeaa5  ci/amplitude/settings-foundation.patch' | sha256sum --check
+          git init --quiet "$RUNNER_TEMP/amplitude-settings"
+          git -C "$RUNNER_TEMP/amplitude-settings" remote add origin https://github.com/Playtronica/WebMidiVue.git
+          git -C "$RUNNER_TEMP/amplitude-settings" fetch --depth=1 origin fd78c168d5f2ff5c121791cb24873f1199611688
+          git -C "$RUNNER_TEMP/amplitude-settings" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/amplitude-settings" rev-parse HEAD)" = 'fd78c168d5f2ff5c121791cb24873f1199611688'
+          cd "$RUNNER_TEMP/amplitude-settings"
+          git apply --check "$GITHUB_WORKSPACE/ci/amplitude/settings-foundation.patch"
+          git apply "$GITHUB_WORKSPACE/ci/amplitude/settings-foundation.patch"
+          node --test tests/amplitude-client.test.mjs
+      - name: Install canonical npm dependency ranges and full build
+        env:
+          VUE_APP_AMPLITUDE_KEY: '00000000000000000000000000000000'
+          VUE_APP_ANALYTICS_BUILD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/amplitude-settings"
+          npm install --no-audit --no-fund
+          npm run build
