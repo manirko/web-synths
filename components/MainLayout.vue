@@ -1,5 +1,6 @@
 <script setup>
 import { useData } from 'vitepress';
+import AmplitudeConsent from './AmplitudeConsent.vue';
 import { useForm } from '../composables/useForm.js';
 
 const { isFormOpen, searchParams } = useForm()
@@ -32,6 +33,7 @@ const { theme, site, isDark } = useData()
 
   .flex.flex-wrap.w-full.mx-auto.flex-auto.justify-center.pb-12
     content#content.w-full
+  AmplitudeConsent
   transition(name="panel")
     FormMain.fixed.z-1000(v-if="isFormOpen") We are building a community of web-based musicians. Type in your e-mail to instantly gain full access to the collection and receive occasional community updates from us. Stay tuned! 
 
