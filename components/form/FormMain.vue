@@ -55,7 +55,7 @@ function scroll() {
           id="email"
           name="email"
           type="email"
-          @keydown.enter="grantAccess()"
+          @keydown.enter="grantAccess('enter')"
           placeholder="your@gmail.com")
       label.flex.items-center.gap-2
         .p-2.w-24.font-bold.text-right Name
@@ -65,7 +65,7 @@ function scroll() {
           :maxlength="maxLength"
           name="name"
           type="text"
-          @keydown.enter="grantAccess()"
+          @keydown.enter="grantAccess('enter')"
           :placeholder="namePlaceholder")
 
       //- label.flex.items-center.gap-2
@@ -82,7 +82,7 @@ function scroll() {
 
 
     button.text-sm.md-text-md.p-4.font-bold.md-p-4.rounded-xl.shadow-xl.hover-shadow-2xl.transition.-hover-translate-y-2px.disabled-opacity-40.active-translate-y-0.active-shadow-md.bg-green-400.dark-bg-green-700(
-      @click="grantAccess()"
+      @click="grantAccess('button')"
       :disabled="!isValidEmail"
       :class="{'grayscale-50':!isValidEmail}"
       title="Your access status will be saved per device and you won't need to enter your e-mail again."

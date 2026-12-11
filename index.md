@@ -8,11 +8,11 @@ layout: home
 <h1 class="text-center text-2xl sm-text-3xl font-bold mt-8" style="padding: 0.1rem 1rem;">Online synthesizers and web piano apps</h1>
 <h2 class="text-xl sm-text-2xl text-center my-2" style="padding: 0 1rem;">Collection of free music creation resources</h2>
 <AboutFooter/>
-<div class="text-sm bg-green bg-op-20 py-1 text-center my-2">To play MIDI instruments on iOS, use the new <a href="https://apps.apple.com/us/app/midiweb-browser/id6757226617" target="_blank" class="underline op-50 hover-op-100 transition">MIDIWeb Browser</a> app.</div>
+<div class="text-sm bg-green bg-op-20 py-1 text-center my-2" data-analytics-placement="ios_midi_banner">To play MIDI instruments on iOS, use the new <a href="https://apps.apple.com/us/app/midiweb-browser/id6757226617" target="_blank" class="underline op-50 hover-op-100 transition">MIDIWeb Browser</a> app.</div>
 
 <SynthList />
 
-<div class="px-4 text-lg text-center mb-8 max-w-150 mx-auto">
+<div class="px-4 text-lg text-center mb-8 max-w-150 mx-auto" data-analytics-placement="about">
 <a class="font-bold" href='https://chromatone.center' target='_blank'
 rel='noopener'>
 Chromatone</a> is an open source visual music language for education, research and performance. We develop a new universal way to communicate music.

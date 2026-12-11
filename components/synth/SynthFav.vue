@@ -1,11 +1,20 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { favourites } from '../../composables/useFavourites.js';
+import { track, identify, favouritesCount } from '../../composables/analytics.js';
 
 const props = defineProps({
   id: { type: Number, default: 0 },
   stars: { type: Number, default: 0 },
+  slug: { type: String, default: '' },
+  place: { type: String, default: 'card' },
 })
+
+function report() {
+  const count = favouritesCount(favourites.value)
+  track('Favourite Toggled', { synth_slug: props.slug, state: favourites.value[props.id] ? 'on' : 'off', place: props.place, favourites_count: count })
+  identify({ favourites_count: count })
+}
 
 const favourite = computed(() => favourites.value[props.id])
 
@@ -17,9 +26,11 @@ async function toggleFav() {
   }
   if (favourites.value[props.id] === 'default') {
     favourites.value[props.id] = null
+    report()
     return
   }
   favourites.value[props.id] = !favourites.value[props.id]
+  report()
 }
 
 async function sendFav(id) {
@@ -39,6 +50,7 @@ async function sendFav(id) {
       });
     favs.value = await counting?.json()
   } catch (e) {
+    track('Data Load Failed', { what: 'star' })
     console.error(e, e?.errors?.[0]?.message, e?.response?.status)
   }
 }

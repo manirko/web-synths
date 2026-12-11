@@ -79,7 +79,8 @@ test('CTA events never claim success and contain no mail address or raw checkout
   f.controller.onClick(click('https://play.playtronica.com/?amp_did=secret'));
   f.controller.onClick(click('javascript:alert(1)'));
   f.controller.onClick(click('https://unrelated.example/path'));
-  assert.deepEqual(f.records.map(r => r.name), ['Page Viewed', 'Contact Link Clicked', 'Shop Link Clicked', 'App Link Clicked']);
+  assert.deepEqual(f.records.map(r => r.name), ['Page Viewed', 'Contact Link Clicked', 'Shop Link Clicked', 'App Link Clicked', 'Outbound Link Clicked']);
+  assert.deepEqual(Object.keys(f.records[4].props).filter(k => k.startsWith('target')), ['target_host']);
   const json = JSON.stringify(f.records); assert.ok(!json.includes('private@example.com')); assert.ok(!json.includes('secret'));
   assert.equal(f.records[1].props.contact_channel, 'email'); assert.equal(f.records[2].props.target_path, '/checkouts/:redacted');
 });
@@ -125,4 +126,40 @@ test('double-encoded email is rejected from campaign URLs and redacted in nested
   assert.equal(clean.utm_source, ':redacted');
   assert.equal(clean.nested.labels[0], ':redacted');
   assert.equal(clean.ordinary_label, 'summer%20sale');
+});
+
+test('events before the SDK is ready are queued, then sent in order; unknown names are dropped', async () => {
+  let release; const f = fixture({delayed: new Promise(r => {release = r;})});
+  const started = f.controller.setChoice('yes');
+  assert.equal(f.controller.track('Synth Opened', {synth_slug: 'a'}), true);
+  assert.equal(f.controller.track('Made Up Event', {}), false);
+  release(); await started;
+  assert.deepEqual(f.records.map(r => r.name), ['Page Viewed', 'Synth Opened']);
+  assert.equal(f.records[1].props.site, 'synth');
+});
+test('nothing is queued or sent without Allow, and revoke drops the queue', async () => {
+  const f = fixture();
+  assert.equal(f.controller.track('Synth Opened', {}), false);
+  let release; const g = fixture({delayed: new Promise(r => {release = r;})});
+  const started = g.controller.setChoice('yes'); g.controller.track('Synth Opened', {});
+  await g.controller.setChoice('no'); release(); await started;
+  assert.deepEqual(g.records, []); assert.deepEqual(f.records, []);
+});
+test('beacon events switch transport and back; identify sets only sanitized user properties', async () => {
+  const f = fixture({saved: 'yes'});
+  const calls = []; const ids = [];
+  f.win.amplitude = {Identify: class {constructor() {this.ops = []; ids.push(this);} set(k, v) {this.ops.push(['set', k, v]);} setOnce(k, v) {this.ops.push(['setOnce', k, v]);}}};
+  await f.controller.start();
+  const sdk = f.instances[0]; sdk.setTransport = t => calls.push(t); sdk.identify = () => calls.push('identify');
+  f.controller.track('Synth Session Ended', {synth_slug: 'a', visible_seconds: 5}, {beacon: true});
+  assert.deepEqual(calls, ['beacon', 'fetch']);
+  f.controller.identify({community_member: true, email: 'x@y.com', favourites_count: 2}, {first_build: 'b1'});
+  assert.deepEqual(ids[0].ops, [['set', 'community_member', true], ['set', 'favourites_count', 2], ['setOnce', 'first_build', 'b1']]);
+});
+test('outbound links carry the placement from the nearest marked parent; same-host links are ignored', async () => {
+  const f = fixture({saved: 'yes'}); await f.controller.start();
+  const marked = href => ({target: {closest: sel => sel === 'a[href]' ? {href, closest: () => ({getAttribute: () => 'author'})} : null}});
+  f.controller.onClick(marked('https://someone.example/synth'));
+  f.controller.onClick(marked('https://synth.playtronica.com/other/'));
+  assert.deepEqual(f.records.slice(1).map(r => [r.name, r.props.placement]), [['Outbound Link Clicked', 'author']]);
 });

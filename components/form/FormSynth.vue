@@ -1,5 +1,6 @@
 <script setup>
 import { ref, reactive } from 'vue';
+import { track, hostOf } from '../../composables/analytics.js';
 
 const emit = defineEmits(['submitted'])
 
@@ -17,6 +18,8 @@ function validateURL(url) {
 const reply = ref()
 
 async function sendSuggest() {
+  // Only the suggested site's host and the description length go to analytics.
+  const suggestion = { suggested_host: hostOf(data.url.trim()), description_length: data.text.length }
   try {
     const res = await fetch(
       'https://dbs.chromatone.center/flows/trigger/dc8ca96f-76e6-4cac-b26c-10751746eb89',
@@ -32,6 +35,7 @@ async function sendSuggest() {
         referrerPolicy: "no-referrer",
         body: JSON.stringify(data),
       });
+    track('Synth Suggested', { ...suggestion, ok: Boolean(res?.ok) })
     reply.value = await res?.json()
     data.url = ''
     data.text = ''
@@ -39,6 +43,8 @@ async function sendSuggest() {
       emit('submitted')
     }, 2000)
   } catch (e) {
+    track('Synth Suggested', { ...suggestion, ok: false })
+    track('Data Load Failed', { what: 'suggest' })
     console.error(e, e?.errors?.[0]?.message, e?.response?.status)
   }
 }

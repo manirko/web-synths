@@ -1,15 +1,22 @@
 <script setup>
 
 import { useShare } from '@vueuse/core'
+import { track } from '../../composables/analytics.js'
 
 const { share, isSupported } = useShare()
 
-function startShare() {
-  share({
+async function startShare() {
+  const page = location.pathname === '/' ? 'catalog' : 'synth'
+  try {
+    await share({
     title: 'Web synths collection',
     text: 'Look at this online synthesizer collection. No need to install anything - just your browser and any MIDI controller will do.',
     url: location.href,
-  })
+    })
+    track('Collection Shared', { result: 'shared', page })
+  } catch (e) {
+    track('Collection Shared', { result: e?.name === 'AbortError' ? 'cancelled' : 'error', page })
+  }
 }
 
 function scrollTop() {

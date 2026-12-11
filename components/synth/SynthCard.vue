@@ -3,6 +3,8 @@ import { ref, watch } from 'vue'
 import { useForm } from '../../composables/useForm.js';
 import { useClicks, } from '../../composables/useClicks.js';
 import { favourites } from '../../composables/useFavourites.js';
+import { track, trackOnce, synthProps, markAway, markOpened, setSignupTrigger } from '../../composables/analytics.js';
+import { useIntersectionObserver } from '@vueuse/core';
 import { useData } from 'vitepress';
 const { isDark } = useData()
 
@@ -27,7 +29,30 @@ const props = defineProps({
   counter: { type: Number, default: 0 },
   is_new: { type: Boolean, default: null },
   playtronica_compatible: { type: Boolean, default: null },
+  total: { type: Number, default: 0 },
+  listSource: { type: String, default: 'all' },
 })
+
+const DEPTHS = [5, 10, 20, 40]
+const card = ref()
+// Catalogue depth: only on the full list (not search/favourites), once per threshold per page load.
+useIntersectionObserver(card, ([entry]) => {
+  if (!entry?.isIntersecting || props.listSource !== 'all') return
+  const depth = props.pos + 1
+  const last = props.total > 0 && depth === props.total
+  if (!last && !DEPTHS.includes(depth)) return
+  const key = last ? 'all' : String(depth)
+  trackOnce('depth:' + key, 'Catalog Depth Reached', { depth: key, depth_cards: depth, total_cards: props.total })
+})
+
+function opened(control) {
+  const synth = synthProps(props)
+  // The icon opens the synth's own page, where it plays in a frame.
+  if (control === 'icon') synth.open_mode = 'frame'
+  markOpened(props.slug)
+  track('Synth Opened', { ...synth, list_position: props.pos + 1, list_source: props.listSource, control },
+    { beacon: synth.open_mode === 'frame' })
+}
 
 const { isFormOpen, isAccessGranted } = useForm()
 
@@ -35,12 +60,25 @@ const { clicksCount, clickSynth } = useClicks(props.id)
 
 async function click() {
   if (!props.public && !isAccessGranted.value) {
+    if (!isFormOpen.value) {
+      track('Access Gate Shown', { synth_slug: props.slug, list_position: props.pos + 1 })
+      setSignupTrigger('gate')
+      track('Signup Form Opened', { trigger: 'gate' })
+    }
     isFormOpen.value = !isFormOpen.value
   } else {
     if (props.id > 0) clickSynth(props.id)
+    opened('card')
+    if (props.id < 0) {
+      // Playtronica promo cards are opened with window.open, not a link, so the link listener cannot see them.
+      let target
+      try { target = new URL(props.url) } catch {}
+      if (target) track('App Link Clicked', { target_host: target.hostname, target_path: target.pathname, placement: 'promo_card' })
+    }
     if (props.iframe) {
       window.open(props.slug + '/', '_self')
     } else {
+      markAway(props.slug)
       window.open(props.archive ? props.archive_link : props.url, '_blank')
     }
 
@@ -52,6 +90,7 @@ async function click() {
 <template lang='pug'>
 button.max-w-180.w-full.flex.flex-wrap.items-stretch.text-left.relative.bg-light-500.dark-bg-dark-300.-hover-translate-y-6px.transition.duration-200.hover-shadow-lg.rounded-lg.overflow-hidden.relative.border-1.border-dark-200.border-opacity-10.shadow-sm.dark-border-light-800.dark-border-opacity-20(
   :style="{ borderColor: favourites[id] ? isDark ? 'hsl(50deg,80%,45%)' : 'hsl(40deg,90%,80%)' : null }"
+  ref="card"
   @click="click")
   .cover.min-h-50.bg-cover.bg-center.filter.transition(
     :class="{ promo: id < 0 }"
@@ -81,12 +120,12 @@ button.max-w-180.w-full.flex.flex-wrap.items-stretch.text-left.relative.bg-light
           span.font-normal(title="Archived locally by us" v-if="archive")
             .i-ph-archive-duotone
           a.i-la-external-link-square-alt.text-lg.opacity-40.transition.transition.hover-opacity-100(
-            @click.stop :href="`/${slug}/`" v-if="!iframe && id > 0"
+            @click.stop="opened('icon')" :href="`/${slug}/`" v-if="!iframe && id > 0"
               title="Opens in a new window"
             )
       ClientOnly
-        SynthFav.text-xl.mr-2.absolute.z-200(:id="id" :stars="stars" v-if="id > 0")
-    component.p-0.text-md(:is="author_link ? 'a' : 'div'" v-if="author" :href="author_link" target="_blank") by {{ author }}
+        SynthFav.text-xl.mr-2.absolute.z-200(:id="id" :stars="stars" :slug="slug" place="card" v-if="id > 0")
+    component.p-0.text-md(:is="author_link ? 'a' : 'div'" v-if="author" :href="author_link" target="_blank" data-analytics-placement="author") by {{ author }}
     .flex-1
       slot
     .flex-1.flex.items-end.flex.flex-wrap.gap-2(v-if="tags?.length > 0")

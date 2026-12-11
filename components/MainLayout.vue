@@ -1,18 +1,42 @@
 <script setup>
 import { useData } from 'vitepress';
 import AmplitudeConsent from './AmplitudeConsent.vue';
+import { watch } from 'vue';
 import { useForm } from '../composables/useForm.js';
+import { track, identify, setSignupTrigger, getSignupTrigger } from '../composables/analytics.js';
 
-const { isFormOpen, searchParams } = useForm()
+const { isFormOpen, searchParams, isAccessGranted, email, isValidEmail } = useForm()
 
 const { theme, site, isDark } = useData()
+
+function toggleTheme() {
+  isDark.value = !isDark.value
+  const value = isDark.value ? 'dark' : 'light'
+  track('Theme Toggled', { theme: value })
+  identify({ theme: value })
+}
+
+function toggleProfile() {
+  if (!isFormOpen.value && !isAccessGranted.value) {
+    setSignupTrigger('profile_button')
+    track('Signup Form Opened', { trigger: 'profile_button' })
+  }
+  isFormOpen.value = !isFormOpen.value
+}
+
+// Closed without joining: how far the visitor got (no e-mail is sent).
+watch(isFormOpen, (open, was) => {
+  if (!was || open || isAccessGranted.value) return
+  const stage = !email.value ? 'empty' : isValidEmail.value ? 'valid_not_sent' : 'invalid'
+  track('Signup Closed', { stage, trigger: getSignupTrigger() })
+})
 
 </script>
 
 <template lang="pug">
 .flex.flex-col.noise.items-center.relative.min-h-100svh
   RegisterSW
-  .bf-banner Black Friday deals on Playtronica instruments &rarr; #[a(href="https://shop.playtronica.com/collections/black-friday-sale?utm_source=synth&utm_medium=banner&utm_campaign=bf2026") Shop now]
+  .bf-banner(data-analytics-placement="bf_banner") Black Friday deals on Playtronica instruments &rarr; #[a(href="https://shop.playtronica.com/collections/black-friday-sale?utm_source=synth&utm_medium=banner&utm_campaign=bf2026") Shop now]
   .w-full.backdrop-blur-xl.fixed.bottom-0.bg-light-200.bg-opacity-60.dark-bg-dark-300.dark-bg-opacity-60.z-200
     .flex.flex.items-center.w-full.max-w-160.mx-auto.gap-2.p-1
       a.p-2.flex.items-center.gap-4(href="/")
@@ -20,7 +44,7 @@ const { theme, site, isDark } = useData()
         .text-md.font-600 {{ site.title }}
       .flex-1
       button.text-lg(
-        @click="isDark = !isDark"
+        @click="toggleTheme()"
         aria-label="Dark mode toggle"
         )
         .i-la-sun(v-if="!isDark")
@@ -28,7 +52,7 @@ const { theme, site, isDark } = useData()
 
       button.p-2.z-2000.cursor-pointer.text-xl(
         aria-label="Player profile"
-        @click="isFormOpen = !isFormOpen")
+        @click="toggleProfile()")
         .i-ph-user-circle-duotone
 
   .flex.flex-wrap.w-full.mx-auto.flex-auto.justify-center.pb-12

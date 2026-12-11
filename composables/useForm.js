@@ -1,6 +1,7 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import { useStorage } from '@vueuse/core';
 import { useUrlSearchParams } from '@vueuse/core'
+import { track, identify, getSignupTrigger } from './analytics.js'
 
 const searchParams = useUrlSearchParams('history')
 
@@ -34,6 +35,8 @@ function capitalizeFirstLetter(string = '') {
 }
 
 function resetEmail() {
+  track('Signed Out', {})
+  identify({ community_member: false })
   storedEmail.value = ''
   storedName.value = ''
   isSent.value = false
@@ -122,8 +125,10 @@ export async function claimInvite() {
   }
 }
 
-export async function grantAccess() {
+export async function grantAccess(via = 'button') {
   if (!email.value && !validateEmail(email.value)) return
+  // Analytics never gets the e-mail or the name, only whether a name was typed.
+  const signup = { name_given: Boolean(name.value), via, trigger: getSignupTrigger() }
   isAccessGranted.value = true
   if (!isSent.value) {
     isSent.value = true
@@ -159,11 +164,15 @@ export async function grantAccess() {
           referrerPolicy: "no-referrer",
           body: JSON.stringify(data),
         });
+      track('Signup Submitted', { ...signup, ok: Boolean(response?.ok) })
+      identify({ community_member: true })
       console.log(await response?.json())
 
 
 
     } catch (e) {
+      track('Signup Submitted', { ...signup, ok: false })
+      track('Data Load Failed', { what: 'signup' })
       console.error(e, e?.errors?.[0]?.message, e?.response?.status)
     }
   }

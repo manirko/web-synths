@@ -5,7 +5,8 @@ import { data } from "../../db/synths.data";
 import { useItems } from '../../composables/useItems.js';
 import Fuse from "fuse.js";
 import { favourites } from '../../composables/useFavourites.js';
-import { useStorage } from '@vueuse/core';
+import { useStorage, watchDebounced } from '@vueuse/core';
+import { track, favouritesCount } from '../../composables/analytics.js';
 import { promo, PROMO_END, BF_END } from '../../db/promo.js';
 
 const { isAccessGranted } = useForm()
@@ -39,6 +40,27 @@ const filteredList = computed(() => [
 
 const clicks = ref([])
 
+const listSource = computed(() => search.value ? 'search' : favFilter.value ? 'favourites' : 'all')
+
+// Search: length and result count only, never the text. Reported 1.5 s after typing stops.
+let lastSearchLength = 0
+watchDebounced(search, q => {
+  const length = (q || '').trim().length
+  if (!length || length === lastSearchLength) { lastSearchLength = length; return }
+  lastSearchLength = length
+  track('Search Used', { query_length: length, results_count: searchFilter.value.length, zero_results: searchFilter.value.length === 0 })
+}, { debounce: 1500 })
+
+function toggleFavFilter() {
+  favFilter.value = !favFilter.value
+  track('Favourites Filter Toggled', { state: favFilter.value ? 'on' : 'off', favourites_count: favouritesCount(favourites.value) })
+}
+
+function toggleAddNew() {
+  addNew.value = !addNew.value
+  if (addNew.value) track('Suggest Form Opened', {})
+}
+
 onMounted(async () => {
   showPromo.value = Date.now() < PROMO_END
   showBF.value = Date.now() < BF_END
@@ -71,13 +93,13 @@ watch(favourites, f => {
     .i-la-times.absolute.right-2.text-xl.opacity-40.hover-opacity-80.transition.cursor-pointer(@click="search = ''" v-if="search")
     button.transition.p-2.shadow.dark-bg-dark-200.dark-hover-bg-dark-100.bg-light-300.hover-bg-light-100.rounded-lg.flex.items-center.gap-2.text-xl.text-yellow(
       :title="favFilter ? 'Only favourites are shown' : 'Show only favourites'" 
-      v-if="Object.values(favourites).filter(Boolean).length > 0 && !search" @click="favFilter = !favFilter")
+      v-if="Object.values(favourites).filter(Boolean).length > 0 && !search" @click="toggleFavFilter()")
       transition(name="fade")
         .i-la-star-solid(v-if="favFilter")
         .i-la-star(v-else)
     button.transition.p-2.shadow.dark-bg-dark-200.dark-hover-bg-dark-100.bg-light-300.hover-bg-light-100.rounded-lg.flex.items-center.gap-2.text-xl(
       title="Suggest a new link to the collection" 
-      v-if="!search" @click="addNew = !addNew")
+      v-if="!search" @click="toggleAddNew()")
       .i-la-plus.transform.transition(:class="{ 'rotate-45': addNew }")
 .flex.flex-col.items-center.gap-8.p-2.max-w-160.mx-auto.mb-12
   template(v-if="!addNew")
@@ -90,6 +112,8 @@ watch(favourites, f => {
         :index="s") 
         SynthCard( 
           :pos="s"
+          :total="filteredList.length"
+          :list-source="listSource"
           :style="{ filter: !synth.public && !isAccessGranted ? `contrast(30%) grayscale(100%) blur(1px)` : `` }"
           :key="synth.id"
           v-bind="synth"

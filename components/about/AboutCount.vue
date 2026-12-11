@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { useElementVisibility, useTransition, watchOnce } from '@vueuse/core'
 import { data } from '../../db/synths.data.js'
+import { track } from '../../composables/analytics.js'
 
 const counters = ref()
 const synths = ref(0)
@@ -14,6 +15,7 @@ const visible = useElementVisibility(counters)
 watchOnce(visible, async v => {
   if (v) {
     synths.value = data.length
+    try {
     const res = await fetch('https://dbs.chromatone.center/flows/trigger/0c0e8d82-8e12-44a6-867a-57ddeec9d774',
       {
         type: 'GET',
@@ -24,6 +26,9 @@ watchOnce(visible, async v => {
       })
     const response = await res.json()
     counts.value = response.count
+    } catch (e) {
+      track('Data Load Failed', { what: 'count' })
+    }
   }
 })
 

@@ -1,5 +1,6 @@
 import { useThrottleFn } from '@vueuse/core'
 import { onMounted, ref, watch } from 'vue'
+import { track } from './analytics.js'
 
 
 
@@ -20,6 +21,7 @@ export async function sendClick(id) {
       });
     return await counting?.json()
   } catch (e) {
+    track('Data Load Failed', { what: 'views' })
     console.error(e, e?.errors?.[0]?.message, e?.response?.status)
   }
 }
